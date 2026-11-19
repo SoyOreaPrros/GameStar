@@ -37,3 +37,8 @@ class CasoGameStar(unittest.TestCase):
     def entrar(self, usuario, contrasena) -> Sesion:
         r = self.publico("usuarios.iniciar_sesion", usuarioAcceso=usuario, contrasena=contrasena)
         return Sesion(self.d, r["token"])
+
+    def en_terminal(self, usuario, contrasena, sucursal):
+        """Inicia sesión desde la computadora de una sucursal (local 1 o local 2)."""
+        r = self.publico("usuarios.iniciar_sesion", usuarioAcceso=usuario, contrasena=contrasena, idSucursal=sucursal)
+        return Sesion(self.d, r["token"]), r["usuario"]

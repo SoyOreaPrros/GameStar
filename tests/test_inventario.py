@@ -28,7 +28,7 @@ class PruebasInventario(CasoGameStar):
         self.assertEqual(p["precio"], "1299.00")
         con = db.conectar(self.ruta)
         self.assertEqual(con.execute("SELECT tipo, cantidad FROM movimientoinventario").fetchall()[0][:], ("ENTRADA", 10))
-        self.assertEqual(con.execute("SELECT entidad FROM bitacora").fetchone()[0], "Producto")
+        self.assertEqual(con.execute("SELECT entidad FROM bitacora ORDER BY idBitacora DESC").fetchone()[0], "Producto")
         con.close()
 
     def test_validaciones_cu07(self):

@@ -1,6 +1,7 @@
 """Pruebas de la rama feature/reparaciones (CU-04, CU-05, CU-06, CU-14, RFBD08, RFBD10)."""
 
 import unittest
+from datetime import date
 
 from gamestar.nucleo import db
 from gamestar.nucleo.errores import ErrorPermiso, ErrorValidacion
@@ -60,8 +61,12 @@ class PruebasReparaciones(CasoGameStar):
         self.emp("reparaciones.actualizar_estado", idReparacion=r["idReparacion"], estado="TERMINADA")
         with self.assertRaises(ErrorValidacion):
             self.emp("reparaciones.registrar_entrega", idReparacion=r["idReparacion"], fechaEntrega="2026/31/12")
-        r = self.emp("reparaciones.registrar_entrega", idReparacion=r["idReparacion"], fechaEntrega="25/10/2026")
-        self.assertEqual(r["fechaEntrega"], "2026-10-25")
+        with self.assertRaises(ErrorValidacion):  # anterior a la fecha de ingreso
+            self.emp("reparaciones.registrar_entrega", idReparacion=r["idReparacion"], fechaEntrega="01/01/2000")
+        hoy = date.today()
+        r = self.emp("reparaciones.registrar_entrega", idReparacion=r["idReparacion"],
+                     fechaEntrega=hoy.strftime("%d/%m/%Y"))
+        self.assertEqual(r["fechaEntrega"], hoy.isoformat())
 
     def test_buscar_y_consultar_cu14(self):
         a = self.nueva(cliente="Ana Ruiz", telefono="2281112233", equipo="Switch")
