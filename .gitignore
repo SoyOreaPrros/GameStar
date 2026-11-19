@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 datos/
 comprobantes/
+reportes/
 *.db
 *.db-wal
 *.db-shm
