@@ -114,6 +114,36 @@ def texto(valor, campo: str, maximo: int, obligatorio: bool = True) -> str:
     return t
 
 
+def fecha(valor, campo: str = "Fecha", obligatorio: bool = False) -> str | None:
+    """Acepta dd/mm/aaaa o aaaa-mm-dd y regresa aaaa-mm-dd (formato del diccionario de datos)."""
+    t = ("" if valor is None else str(valor)).strip()
+    if not t:
+        if obligatorio:
+            raise ErrorValidacion(f"{campo}: es un dato obligatorio.")
+        return None
+    for formato in ("%d/%m/%Y", FORMATO_FECHA):
+        try:
+            return datetime.strptime(t, formato).strftime(FORMATO_FECHA)
+        except ValueError:
+            pass
+    raise ErrorValidacion(f"{campo}: usa el formato dd/mm/aaaa.")
+
+
+def rango_fechas(desde, hasta, columna: str) -> tuple[str, list]:
+    """Condición SQL (con AND inicial) para filtrar ``columna`` entre dos fechas inclusivas."""
+    d, h = fecha(desde, "Desde"), fecha(hasta, "Hasta")
+    if d and h and d > h:
+        raise ErrorValidacion("El rango de fechas no es válido: «Desde» es posterior a «Hasta».")
+    sql, params = "", []
+    if d:
+        sql += f" AND substr({columna}, 1, 10) >= ?"
+        params.append(d)
+    if h:
+        sql += f" AND substr({columna}, 1, 10) <= ?"
+        params.append(h)
+    return sql, params
+
+
 def filas(cursor) -> list[dict]:
     return [dict(f) for f in cursor.fetchall()]
 

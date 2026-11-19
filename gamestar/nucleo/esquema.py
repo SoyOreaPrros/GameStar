@@ -8,6 +8,12 @@ Desviaciones documentadas respecto al diccionario de datos:
   y el campo "Teléfono de contacto del cliente" del diseño final.
 - Venta.claveOperacion: clave única por operación para que, si se interrumpe la
   conexión, reintentar la venta no la duplique (RNF02, excepción 6.1 del CU-03).
+- Sucursal.direccion: atributo "direccion" de SUCURSAL en el modelo de dominio (1.3.2).
+- Usuario.activo: permite dar de baja a un usuario sin borrar su historial de ventas,
+  reparaciones y bitácora (integridad referencial).
+- Cliente (tabla nueva) y Reparacion.idCliente: RF13 pide almacenar los datos del cliente
+  de la reparación; el catálogo de clientes permite reconocer a un cliente que regresa y
+  administrarlo desde Configuración. Reparacion conserva cliente/telefono como copia.
 """
 
 from __future__ import annotations
@@ -17,7 +23,8 @@ from .db import conectar
 DDL = """
 CREATE TABLE IF NOT EXISTS sucursal (
     idSucursal  INTEGER PRIMARY KEY AUTOINCREMENT,
-    nombre      TEXT    NOT NULL CHECK (length(nombre) BETWEEN 1 AND 60)
+    nombre      TEXT    NOT NULL CHECK (length(nombre) BETWEEN 1 AND 60),
+    direccion   TEXT    NOT NULL DEFAULT '' CHECK (length(direccion) <= 150)
 );
 
 CREATE TABLE IF NOT EXISTS usuario (
@@ -26,7 +33,8 @@ CREATE TABLE IF NOT EXISTS usuario (
     usuarioAcceso TEXT    NOT NULL UNIQUE COLLATE NOCASE CHECK (length(usuarioAcceso) BETWEEN 1 AND 30),
     contrasena    TEXT    NOT NULL CHECK (length(contrasena) <= 255),
     rol           TEXT    NOT NULL CHECK (rol IN ('EMPLEADO', 'ADMINISTRADOR')),        -- RFBD02
-    idSucursal    INTEGER NOT NULL REFERENCES sucursal (idSucursal)
+    idSucursal    INTEGER NOT NULL REFERENCES sucursal (idSucursal),
+    activo        INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0, 1))
 );
 
 CREATE TABLE IF NOT EXISTS categoria (
@@ -75,6 +83,15 @@ CREATE TABLE IF NOT EXISTS detalleventa (
     precioUnitario INTEGER NOT NULL CHECK (precioUnitario >= 0)      -- RFBD04, centavos
 );
 
+CREATE TABLE IF NOT EXISTS cliente (                                  -- RF13
+    idCliente     INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre        TEXT    NOT NULL CHECK (length(nombre) BETWEEN 1 AND 100),
+    telefono      TEXT    NOT NULL CHECK (length(telefono) BETWEEN 1 AND 20),
+    correo        TEXT    NOT NULL DEFAULT '' CHECK (length(correo) <= 100),
+    notas         TEXT    NOT NULL DEFAULT '' CHECK (length(notas) <= 300),
+    fechaRegistro TEXT    NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS reparacion (
     idReparacion INTEGER PRIMARY KEY AUTOINCREMENT,
     cliente      TEXT    NOT NULL CHECK (length(cliente) BETWEEN 1 AND 100),
@@ -85,7 +102,8 @@ CREATE TABLE IF NOT EXISTS reparacion (
     fechaIngreso TEXT    NOT NULL,
     fechaEntrega TEXT,
     idUsuario    INTEGER NOT NULL REFERENCES usuario (idUsuario),
-    idSucursal   INTEGER NOT NULL REFERENCES sucursal (idSucursal)
+    idSucursal   INTEGER NOT NULL REFERENCES sucursal (idSucursal),
+    idCliente    INTEGER REFERENCES cliente (idCliente)
 );
 
 CREATE TABLE IF NOT EXISTS refaccionusada (                           -- RFBD08
@@ -124,7 +142,23 @@ CREATE INDEX IF NOT EXISTS ix_detalle_venta     ON detalleventa (idVenta);
 CREATE INDEX IF NOT EXISTS ix_detalle_producto  ON detalleventa (idProducto);
 CREATE INDEX IF NOT EXISTS ix_refaccion_rep     ON refaccionusada (idReparacion);
 CREATE INDEX IF NOT EXISTS ix_reparacion_estado ON reparacion (estado);
+CREATE INDEX IF NOT EXISTS ix_cliente_telefono  ON cliente (telefono);
+CREATE INDEX IF NOT EXISTS ix_venta_fecha       ON venta (fecha);
+CREATE INDEX IF NOT EXISTS ix_bitacora_fecha    ON bitacora (fecha);
 """
+
+# Índices que dependen de columnas agregadas por migración (se crean después de migrar).
+DDL_POSTERIOR = """
+CREATE INDEX IF NOT EXISTS ix_reparacion_cliente ON reparacion (idCliente);
+"""
+
+# Columnas agregadas después de la primera versión: (tabla, columna, definición).
+# Una base de datos creada con la versión 1.0 se actualiza sola al arrancar.
+MIGRACIONES = (
+    ("sucursal", "direccion", "TEXT NOT NULL DEFAULT ''"),
+    ("usuario", "activo", "INTEGER NOT NULL DEFAULT 1"),
+    ("reparacion", "idCliente", "INTEGER REFERENCES cliente (idCliente)"),
+)
 
 # Datos base que el documento establece:
 # - "Sucursal: punto de venta de GameStar; el negocio opera dos." (nombres de ejemplo
@@ -140,11 +174,33 @@ def inicializar(ruta: str) -> None:
     try:
         con.execute("PRAGMA journal_mode = WAL")
         con.executescript(DDL)
+        for tabla, columna, definicion in MIGRACIONES:
+            existentes = {f["name"] for f in con.execute(f"PRAGMA table_info({tabla})")}
+            if columna not in existentes:
+                con.execute(f"ALTER TABLE {tabla} ADD COLUMN {columna} {definicion}")
+        con.executescript(DDL_POSTERIOR)
         con.execute("BEGIN")
         if con.execute("SELECT COUNT(*) FROM sucursal").fetchone()[0] == 0:
             con.executemany("INSERT INTO sucursal (nombre) VALUES (?)", [(n,) for n in SUCURSALES_BASE])
         if con.execute("SELECT COUNT(*) FROM categoria").fetchone()[0] == 0:
             con.executemany("INSERT INTO categoria (nombre) VALUES (?)", [(n,) for n in CATEGORIAS_BASE])
+        _clientes_de_reparaciones_previas(con)
         con.execute("COMMIT")
     finally:
         con.close()
+
+
+def _clientes_de_reparaciones_previas(con) -> None:
+    """Reparaciones registradas antes de existir el catálogo de clientes: se crea (o se
+    reutiliza) un cliente con el mismo nombre y teléfono y se enlaza a la reparación."""
+    pendientes = con.execute("SELECT idReparacion, cliente, telefono, fechaIngreso FROM reparacion "
+                             "WHERE idCliente IS NULL ORDER BY idReparacion").fetchall()
+    for r in pendientes:
+        f = con.execute("SELECT idCliente FROM cliente WHERE telefono = ? AND nombre = ? COLLATE NOCASE",
+                        (r["telefono"], r["cliente"])).fetchone()
+        if f:
+            id_cliente = f[0]
+        else:
+            id_cliente = con.execute("INSERT INTO cliente (nombre, telefono, fechaRegistro) VALUES (?,?,?)",
+                                     (r["cliente"], r["telefono"], r["fechaIngreso"])).lastrowid
+        con.execute("UPDATE reparacion SET idCliente = ? WHERE idReparacion = ?", (id_cliente, r["idReparacion"]))

@@ -591,6 +591,33 @@ def icono(padre, nombre, tam=30, color=t.ROJO, grosor=None):
         linea(16, 4, 20, 8, 16, 12)
         linea(20, 16, 4, 16)
         linea(8, 12, 4, 16, 8, 20)
+    elif nombre == "engrane":
+        circulo(12, 12, 3.2)
+        for i in range(8):
+            a = math.radians(i * 45)
+            linea(12 + 6 * math.cos(a), 12 + 6 * math.sin(a), 12 + 9.5 * math.cos(a), 12 + 9.5 * math.sin(a))
+        circulo(12, 12, 6.3)
+    elif nombre == "tienda":
+        linea(3, 9, 5, 4, 19, 4, 21, 9, 3, 9)
+        linea(4.5, 9, 4.5, 20.5, 19.5, 20.5, 19.5, 9)
+        linea(10, 20.5, 10, 14.5, 14, 14.5, 14, 20.5)
+    elif nombre == "monitor":
+        c.create_rectangle(*P(3, 4, 21, 16), outline=color, width=g)
+        linea(12, 16, 12, 20)
+        linea(8, 20.5, 16, 20.5)
+    elif nombre == "escudo":
+        linea(12, 2.5, 20, 5.5, 20, 11, 12, 21.5, 4, 11, 4, 5.5, 12, 2.5)
+        linea(8.5, 11.5, 11, 14, 15.5, 9)
+    elif nombre == "personas":
+        circulo(9, 8, 3.2)
+        c.create_arc(*P(3, 13, 15, 25), start=0, extent=180, style="arc", outline=color, width=g)
+        circulo(17, 9, 2.6)
+        c.create_arc(*P(13, 14.5, 22, 23.5), start=0, extent=180, style="arc", outline=color, width=g)
+    elif nombre == "documento":
+        linea(6, 3, 15, 3, 19, 7, 19, 21, 6, 21, 6, 3)
+        linea(15, 3, 15, 7, 19, 7)
+        linea(9, 12, 16, 12)
+        linea(9, 16, 16, 16)
     elif nombre == "atras":
         linea(15, 5, 8, 12, 15, 19)
     elif nombre == "error":

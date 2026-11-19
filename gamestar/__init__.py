@@ -5,6 +5,6 @@ La especificación de referencia es el documento PRY03 (Equipo Rosa) y el protot
 "GameStar Diseño Final".
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 NOMBRE_SISTEMA = "GameStar"
 SUBTITULO_SISTEMA = "Sistema de ventas, inventario y reparaciones"

@@ -82,17 +82,28 @@ def iniciar(cfg=None) -> ThreadingHTTPServer:
     return servidor
 
 
+def ip_local() -> str:
+    """IP de esta computadora en la red de la tienda (no envía datos: solo elige la interfaz)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            return s.getsockname()[0]
+    except OSError:
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except OSError:
+            return "127.0.0.1"
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     cfg = config.cargar()
     servidor = iniciar(cfg)
-    try:
-        ip = socket.gethostbyname(socket.gethostname())
-    except OSError:
-        ip = "127.0.0.1"
+    ip = ip_local()
     print(f"Servidor GameStar escuchando en {cfg.escuchar_en}:{cfg.servidor_puerto}")
     print(f"Base de datos: {cfg.base_datos}")
-    print(f"En cada laptop configure: modo = red, servidor = {ip}, puerto = {cfg.servidor_puerto}")
+    print(f"En la computadora del local 2 (config.local2.ini) escriba: servidor = {ip}, puerto = {cfg.servidor_puerto}")
+    print("Deje esta ventana abierta mientras se use el sistema en los locales.")
     try:
         servidor.serve_forever()
     except KeyboardInterrupt:

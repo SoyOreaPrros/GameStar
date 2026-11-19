@@ -69,6 +69,21 @@ class Pantalla(tk.Frame):
         return self.app.llamar(servicio, **args)
 
 
+class Panel(tk.Frame):
+    """Sección que se inserta dentro de una pantalla (p. ej. cada apartado de Configuración)."""
+
+    def __init__(self, padre, app: "App", **kw):
+        super().__init__(padre, bg=t.FONDO)
+        self.app = app
+        self.construir(**kw)
+
+    def construir(self, **kw):
+        pass
+
+    def llamar(self, servicio, **args):
+        return self.app.llamar(servicio, **args)
+
+
 class App(tk.Tk):
     def __init__(self, conexion, cfg=None, cargar_modulos=True):
         super().__init__()
@@ -82,7 +97,8 @@ class App(tk.Tk):
         self.actual: Pantalla | None = None
         self.ultimo_error: str | None = None
 
-        self.title(f"{NOMBRE_SISTEMA} · {SUBTITULO_SISTEMA}")
+        terminal = f" · {self.cfg.nombre_terminal}" if self.cfg.nombre_terminal else ""
+        self.title(f"{NOMBRE_SISTEMA} · {SUBTITULO_SISTEMA}{terminal}")
         self.configure(bg=t.FONDO)
         self.geometry("1389x868")
         self.minsize(1180, 720)
@@ -171,7 +187,11 @@ class App(tk.Tk):
         der = tk.Frame(e, bg=t.BLANCO)
         der.pack(side="right", padx=(0, 34))
         if self.usuario:
+            # Sucursal en la que trabaja esta computadora (local 1 o local 2).
+            w.Pastilla(der, self.usuario.get("sucursal", ""), "plata", alto=32).pack(side="left", padx=(0, 10))
             w.Pastilla(der, NOMBRE_ROL[self.usuario["rol"]], ESTILO_ROL[self.usuario["rol"]], alto=32).pack(side="left", padx=(0, 22))
+            w.enlace(der, "Mi contraseña", self.cambiar_contrasena, estilo="enlace_normal", color=t.TEXTO_TENUE,
+                     bg=t.BLANCO).pack(side="left", padx=(0, 22))
         w.enlace(der, "Cerrar sesión", self.cerrar_sesion, estilo="enlace_normal", bg=t.BLANCO).pack(side="left")
 
     def _sin_modulos(self):
@@ -199,6 +219,25 @@ class App(tk.Tk):
         self.usuario = None
         self.estado = {}
         self.mostrar("login")
+
+    def cambiar_contrasena(self):
+        """Cualquier usuario puede cambiar su propia contraseña."""
+        d = Dialogo(self, "Cambiar mi contraseña", ancho=420)
+        actual = w.campo_con_titulo(d.cuerpo, "Contraseña actual", lambda m: w.Campo(m, "Contraseña actual", oculto=True, ancho=360))
+        nueva = w.campo_con_titulo(d.cuerpo, "Contraseña nueva", lambda m: w.Campo(m, "Contraseña nueva", oculto=True))
+        repetir = w.campo_con_titulo(d.cuerpo, "Repite la contraseña nueva", lambda m: w.Campo(m, "Contraseña nueva", oculto=True))
+
+        def guardar():
+            if nueva.valor() != repetir.valor():
+                messagebox.showwarning(NOMBRE_SISTEMA, "Las contraseñas nuevas no coinciden.", parent=d)
+                return
+            if self.llamar("usuarios.cambiar_contrasena", actual=actual.valor(), nueva=nueva.valor()):
+                d.resultado = True
+                d.destroy()
+
+        d.botones("Guardar contraseña", guardar)
+        if d.mostrar():
+            self.aviso("Contraseña actualizada.")
 
     # -- servicios ----------------------------------------------------------
     def llamar(self, servicio: str, **args):

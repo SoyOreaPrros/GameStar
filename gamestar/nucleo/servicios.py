@@ -78,11 +78,32 @@ class Contexto:
     def id_sucursal(self) -> int:
         return self.usuario["idSucursal"]
 
-    def abrir_sesion(self, id_usuario: int) -> str:
-        return self.despachador._abrir_sesion(id_usuario)
+    def abrir_sesion(self, id_usuario: int, id_sucursal: int | None = None) -> str:
+        return self.despachador._abrir_sesion(id_usuario, id_sucursal)
 
     def cerrar_sesion(self) -> None:
         self.despachador._cerrar_sesion(self.token)
+
+
+def usuario_en_terminal(con, id_usuario: int, id_terminal: int | None) -> dict | None:
+    """Datos del usuario con la sucursal en la que está trabajando.
+
+    ``idSucursal``/``sucursal`` son los de la computadora desde la que inició sesión (local
+    1 o local 2); ``idSucursalBase``/``sucursalBase`` son los de su registro. Si la
+    computadora no tiene sucursal configurada se usa la del usuario."""
+    u = db.fila(con.execute(
+        "SELECT u.idUsuario, u.nombre, u.usuarioAcceso, u.rol, u.activo, u.idSucursal AS idSucursalBase, "
+        "s.nombre AS sucursalBase FROM usuario u JOIN sucursal s ON s.idSucursal = u.idSucursal "
+        "WHERE u.idUsuario = ?", (id_usuario,)))
+    if u is None:
+        return None
+    terminal = None
+    if id_terminal:
+        terminal = db.fila(con.execute("SELECT idSucursal, nombre FROM sucursal WHERE idSucursal = ?", (id_terminal,)))
+    u["idSucursal"] = terminal["idSucursal"] if terminal else u["idSucursalBase"]
+    u["sucursal"] = terminal["nombre"] if terminal else u["sucursalBase"]
+    u["activo"] = bool(u["activo"])
+    return u
 
 
 class Despachador:
@@ -90,14 +111,15 @@ class Despachador:
         self.ruta_db = ruta_db
         esquema.inicializar(ruta_db)
         cargar_modulos()
-        self._sesiones: dict[str, int] = {}
+        # token -> (idUsuario, idSucursal de la computadora desde la que se inició sesión)
+        self._sesiones: dict[str, tuple[int, int | None]] = {}
         self._lock = threading.Lock()
 
     # -- sesiones -----------------------------------------------------------
-    def _abrir_sesion(self, id_usuario: int) -> str:
+    def _abrir_sesion(self, id_usuario: int, id_sucursal: int | None = None) -> str:
         token = secrets.token_urlsafe(32)
         with self._lock:
-            self._sesiones[token] = id_usuario
+            self._sesiones[token] = (id_usuario, id_sucursal)
         return token
 
     def _cerrar_sesion(self, token: str | None) -> None:
@@ -106,16 +128,14 @@ class Despachador:
 
     def _usuario_de(self, con, token: str | None) -> dict:
         with self._lock:
-            id_usuario = self._sesiones.get(token or "")
-        if id_usuario is None:
+            sesion = self._sesiones.get(token or "")
+        if sesion is None:
             raise ErrorSesion("La sesión no está activa. Inicia sesión de nuevo.")
-        # Se lee el usuario en cada llamada para que un cambio de rol (CU-12) aplique
-        # de inmediato a sus permisos.
-        usuario = db.fila(con.execute(
-            "SELECT u.idUsuario, u.nombre, u.usuarioAcceso, u.rol, u.idSucursal, s.nombre AS sucursal "
-            "FROM usuario u JOIN sucursal s ON s.idSucursal = u.idSucursal WHERE u.idUsuario = ?",
-            (id_usuario,)))
-        if usuario is None:
+        id_usuario, id_terminal = sesion
+        # Se lee el usuario en cada llamada para que un cambio de rol (CU-12) o una baja
+        # apliquen de inmediato a sus permisos.
+        usuario = usuario_en_terminal(con, id_usuario, id_terminal)
+        if usuario is None or not usuario["activo"]:
             self._cerrar_sesion(token)
             raise ErrorSesion("La sesión no está activa. Inicia sesión de nuevo.")
         return usuario
