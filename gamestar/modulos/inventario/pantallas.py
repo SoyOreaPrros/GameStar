@@ -63,7 +63,9 @@ class ConsultarInventario(Pantalla):
             return
         if self.tabla is None:
             columnas = [("Producto", 26), ("Categoría", 15)]
-            columnas += [(f"Existencia · {s['nombre']}", 22) for s in r["sucursales"]]
+            aqui = self.app.usuario["idSucursal"]
+            columnas += [(f"Existencia · {s['nombre']}" + (" (aquí)" if s["idSucursal"] == aqui else ""), 22)
+                         for s in r["sucursales"]]
             columnas += [("Estado", 15)]
             self.tabla = w.Tabla(self.tabla_marco, columnas,
                                  vacio="Sin resultados: ningún producto coincide con la búsqueda.")
@@ -91,8 +93,7 @@ class GestionarCatalogo(Pantalla):
                              vacio="No hay productos en el catálogo.")
         self.tabla.pack(fill="both", expand=True)
 
-        w.titulo_tarjeta(der, "Registrar producto",
-                         f"Alta de un producto con su existencia inicial en {self.app.usuario['sucursal']}.")
+        w.titulo_tarjeta(der, "Registrar producto", "Alta de un producto con su existencia inicial en la sucursal elegida.")
         self.nombre = w.campo_con_titulo(der, "Nombre", lambda m: w.Campo(m, "Nombre del producto"))
         self.categoria = w.campo_con_titulo(der, "Categoría", lambda m: w.Selector(m, self.categorias))
         if self.categorias:
@@ -106,7 +107,18 @@ class GestionarCatalogo(Pantalla):
         c2.grid(row=0, column=1, sticky="ew", padx=(9, 0))
         self.precio = w.campo_con_titulo(c1, "Precio", lambda m: w.Campo(m, "0.00"))
         self.minimo = w.campo_con_titulo(c2, "Stock mínimo", lambda m: w.Campo(m, "0"))
-        self.inicial = w.campo_con_titulo(der, "Cantidad inicial", lambda m: w.Campo(m, "0"))
+        fila2 = tk.Frame(der, bg=t.BLANCO)
+        fila2.pack(fill="x")
+        for i in (0, 1):
+            fila2.columnconfigure(i, weight=1, uniform="f")
+        d1, d2 = tk.Frame(fila2, bg=t.BLANCO), tk.Frame(fila2, bg=t.BLANCO)
+        d1.grid(row=0, column=0, sticky="ew", padx=(0, 9))
+        d2.grid(row=0, column=1, sticky="ew", padx=(9, 0))
+        self.inicial = w.campo_con_titulo(d1, "Cantidad inicial", lambda m: w.Campo(m, "0"))
+        self.suc_inicial = w.campo_con_titulo(d2, "En la sucursal", lambda m: w.Selector(m, self.sucursales, width=10))
+        if self.sucursales:
+            self.suc_inicial.current(0)
+            self.suc_inicial.seleccionar(self.app.usuario["idSucursal"])
         w.Boton(der, "Guardar producto", self.registrar).pack(side="bottom", fill="x")
         self.cargar()
 
@@ -124,7 +136,8 @@ class GestionarCatalogo(Pantalla):
 
     def registrar(self):
         r = self.llamar("inventario.registrar_producto", nombre=self.nombre.valor(), idCategoria=self.categoria.valor(),
-                        precio=self.precio.valor(), stockMinimo=self.minimo.valor(), cantidadInicial=self.inicial.valor() or 0)
+                        precio=self.precio.valor(), stockMinimo=self.minimo.valor(), cantidadInicial=self.inicial.valor() or 0,
+                        idSucursalInicial=self.suc_inicial.valor())
         if r:
             for c in (self.nombre, self.precio, self.minimo, self.inicial):
                 c.limpiar()

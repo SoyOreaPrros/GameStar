@@ -64,8 +64,9 @@ def registrar(ctx, lineas, claveOperacion):
         cantidades[pid] = cantidades.get(pid, 0) + db.entero(linea.get("cantidad"), "Cantidad", 1)
 
     # RFBD05: la venta debe atribuirse a un usuario y una sucursal existentes.
-    if not ctx.con.execute("SELECT 1 FROM usuario u JOIN sucursal s ON s.idSucursal = u.idSucursal "
-                           "WHERE u.idUsuario = ? AND s.idSucursal = ?", (ctx.id_usuario, ctx.id_sucursal)).fetchone():
+    # La sucursal es la de la computadora desde la que se vende (local 1 o local 2).
+    if not (ctx.con.execute("SELECT 1 FROM usuario WHERE idUsuario = ?", (ctx.id_usuario,)).fetchone()
+            and ctx.con.execute("SELECT 1 FROM sucursal WHERE idSucursal = ?", (ctx.id_sucursal,)).fetchone()):
         raise ErrorValidacion("El usuario o la sucursal de la venta no existen.")
 
     precios = {}
@@ -90,17 +91,44 @@ def registrar(ctx, lineas, claveOperacion):
     return _detalle(ctx.con, id_venta) | {"stockBajo": stock_bajo, "repetida": False}
 
 
+def _filtro_ventas(idSucursal, desde, hasta) -> tuple[str, list]:
+    sql, params = " WHERE 1 = 1", []
+    if idSucursal not in (None, "", 0):
+        sql += " AND v.idSucursal = ?"
+        params.append(db.entero(idSucursal, "Sucursal", 1))
+    extra, p = db.rango_fechas(desde, hasta, "v.fecha")
+    return sql + extra, params + p
+
+
 @servicio("ventas.historial", roles=[ADMINISTRADOR])
-def historial(ctx, limite=1000):
-    """CU-13: historial con fecha, usuario, sucursal y total (RF10, RF11)."""
+def historial(ctx, limite=1000, idSucursal=None, desde="", hasta=""):
+    """CU-13: historial con fecha, usuario, sucursal y total (RF10, RF11), con filtros
+    opcionales por sucursal (local 1 / local 2) y rango de fechas."""
     limite = max(1, min(10000, db.entero(limite, "Límite", 1)))
+    where, params = _filtro_ventas(idSucursal, desde, hasta)
     filas = db.filas(ctx.con.execute(
-        "SELECT v.idVenta, v.fecha, u.nombre AS usuario, s.nombre AS sucursal, v.total FROM venta v "
-        "JOIN usuario u ON u.idUsuario = v.idUsuario JOIN sucursal s ON s.idSucursal = v.idSucursal "
-        "ORDER BY v.fecha DESC, v.idVenta DESC LIMIT ?", (limite,)))
+        "SELECT v.idVenta, v.fecha, u.nombre AS usuario, s.nombre AS sucursal, v.total, "
+        "(SELECT SUM(cantidad) FROM detalleventa d WHERE d.idVenta = v.idVenta) AS unidades FROM venta v "
+        "JOIN usuario u ON u.idUsuario = v.idUsuario JOIN sucursal s ON s.idSucursal = v.idSucursal"
+        f"{where} ORDER BY v.fecha DESC, v.idVenta DESC LIMIT ?", params + [limite]))
     for f in filas:
         f["total"] = db.de_centavos(f["total"])
+        f["unidades"] = f["unidades"] or 0
     return filas
+
+
+@servicio("ventas.totales", roles=[ADMINISTRADOR])
+def totales(ctx, idSucursal=None, desde="", hasta=""):
+    """Totales por sucursal para el mismo filtro del historial (número de ventas e importe)."""
+    where, params = _filtro_ventas(idSucursal, desde, hasta)
+    filas = db.filas(ctx.con.execute(
+        "SELECT s.idSucursal, s.nombre AS sucursal, COUNT(v.idVenta) AS ventas, COALESCE(SUM(v.total), 0) AS total "
+        f"FROM venta v JOIN sucursal s ON s.idSucursal = v.idSucursal{where} "
+        "GROUP BY s.idSucursal ORDER BY s.idSucursal", params))
+    gran_total = sum(f["total"] for f in filas)
+    for f in filas:
+        f["total"] = db.de_centavos(f["total"])
+    return {"porSucursal": filas, "ventas": sum(f["ventas"] for f in filas), "total": db.de_centavos(gran_total)}
 
 
 @servicio("ventas.detalle", roles=[ADMINISTRADOR])

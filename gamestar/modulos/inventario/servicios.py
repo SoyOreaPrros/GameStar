@@ -123,10 +123,10 @@ def _producto(con, id_producto) -> dict:
 
 
 @servicio("inventario.registrar_producto", roles=[ADMINISTRADOR], escritura=True)
-def registrar_producto(ctx, nombre, idCategoria, precio, stockMinimo, cantidadInicial=0):
+def registrar_producto(ctx, nombre, idCategoria, precio, stockMinimo, cantidadInicial=0, idSucursalInicial=None):
     """CU-07: alta en el catálogo con identificador único y su existencia inicial. Se crea un
     registro de inventario por sucursal (RFBD03); la cantidad inicial se asigna a la sucursal
-    del administrador que registra."""
+    elegida o, si no se indica, a la sucursal de la computadora desde la que se registra."""
     nombre, id_categoria, centavos, minimo = _datos_producto(ctx.con, nombre, idCategoria, precio, stockMinimo)
     inicial = db.entero(cantidadInicial if str(cantidadInicial).strip() else 0, "Cantidad inicial", 0)
     cur = ctx.con.execute("INSERT INTO producto (nombre, precio, stockMinimo, idCategoria) VALUES (?,?,?,?)",
@@ -135,8 +135,13 @@ def registrar_producto(ctx, nombre, idCategoria, precio, stockMinimo, cantidadIn
     for s in _sucursales(ctx.con):
         ctx.con.execute("INSERT INTO inventario (idProducto, idSucursal, existencia) VALUES (?,?,0)",
                         (id_producto, s["idSucursal"]))
+    destino = ctx.id_sucursal
+    if idSucursalInicial not in (None, "", 0):
+        destino = db.entero(idSucursalInicial, "Sucursal", 1)
+        if not ctx.con.execute("SELECT 1 FROM sucursal WHERE idSucursal = ?", (destino,)).fetchone():
+            raise ErrorValidacion("Sucursal: selecciona una sucursal registrada.")
     if inicial > 0:
-        entrada(ctx.con, id_producto, ctx.id_sucursal, inicial)
+        entrada(ctx.con, id_producto, destino, inicial)
     bitacora(ctx.con, ctx.id_usuario, f"Registrar producto #{id_producto} ({nombre})", "Producto")
     return {"idProducto": id_producto, "nombre": nombre}
 

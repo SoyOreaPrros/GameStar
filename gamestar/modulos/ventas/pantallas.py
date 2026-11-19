@@ -180,31 +180,68 @@ class HistorialVentas(Pantalla):
     roles = (ROL_ADMINISTRADOR,)
 
     def construir(self):
-        izq, der = w.columnas_tarjetas(self, (744, 547), margen=(35, 34, 35, 34))
+        filtros = w.Tarjeta(self, padx=26, pady=18)
+        filtros.pack(fill="x", padx=35, pady=(26, 0))
+        f = tk.Frame(filtros.cuerpo, bg=t.BLANCO)
+        f.pack(fill="x")
+        opciones = [(None, "Todas las sucursales")] + [(x["idSucursal"], x["nombre"])
+                                                       for x in (self.llamar("usuarios.sucursales") or [])]
+        w.etiqueta(f, "Sucursal", "etiqueta", bg=t.BLANCO).pack(side="left", padx=(0, 10))
+        self.sucursal = w.Selector(f, opciones, width=20)
+        self.sucursal.current(0)
+        self.sucursal.pack(side="left", padx=(0, 22))
+        self.sucursal.bind("<<ComboboxSelected>>", lambda e: self.cargar())
+        w.etiqueta(f, "Periodo", "etiqueta", bg=t.BLANCO).pack(side="left", padx=(0, 10))
+        self.desde = w.Campo(f, "Desde dd/mm/aaaa", ancho=170)
+        self.desde.pack(side="left", padx=(0, 10))
+        self.hasta = w.Campo(f, "Hasta dd/mm/aaaa", ancho=170)
+        self.hasta.pack(side="left", padx=(0, 14))
+        w.Boton(f, "Filtrar", self.cargar, estilo="secundario", alto=44).pack(side="left")
+        for campo in (self.desde, self.hasta):
+            campo.al_enter(self.cargar)
+        self.totales = w.etiqueta(filtros.cuerpo, "", "cuerpo_negrita", bg=t.BLANCO)
+        self.totales.pack(anchor="w", pady=(12, 0))
+
+        izq, der = w.columnas_tarjetas(self, (744, 547), margen=(35, 22, 35, 30))
         w.titulo_tarjeta(izq, "Historial de ventas", "Fecha, usuario, sucursal y total de cada venta.")
-        self.tabla = w.Tabla(izq, [("Fecha", 30), ("Usuario", 22), ("Sucursal", 17), ("Total", 14), ("", 17)],
+        self.tabla = w.Tabla(izq, [("Fecha", 28), ("Usuario", 20), ("Sucursal", 17), ("Uds.", 8), ("Total", 12), ("", 15)],
                              al_seleccionar=self.ver_detalle, vacio="No hay ventas registradas.")
         self.tabla.pack(fill="both", expand=True)
         w.titulo_tarjeta(der, "Detalle de la venta", "Productos, cantidades y precio unitario del momento.")
-        self.res = w.resumen(der, [("Fecha", "—"), ("Total", "—")])
+        self.res = w.resumen(der, [("Folio", "—"), ("Fecha", "—"), ("Atendió", "—"), ("Total", "—")], columnas=2)
         self.res.pack(fill="x", pady=(0, 22))
         self.detalle = w.Tabla(der, [("Producto", 50), ("Cant.", 17), ("Precio unitario", 33)],
                                vacio="Selecciona una venta para ver su detalle.")
         self.detalle.pack(fill="both", expand=True)
         self.detalle.cargar([])
-        ventas = self.llamar("ventas.historial") or []
-        filas = [[v["fecha"], v["usuario"], v["sucursal"], v["total"],
+        self.cargar()
+
+    def cargar(self):
+        filtro = {"idSucursal": self.sucursal.valor(), "desde": self.desde.valor(), "hasta": self.hasta.valor()}
+        ventas = self.llamar("ventas.historial", **filtro)
+        if ventas is None:
+            return
+        tot = self.llamar("ventas.totales", **filtro)
+        if tot:
+            partes = [f"{x['sucursal']}: {x['total']}" for x in tot["porSucursal"]]
+            self.totales.configure(text=f"{tot['ventas']} ventas · Total {tot['total']}"
+                                   + (f"   ({' · '.join(partes)})" if len(partes) > 1 else ""))
+        filas = [[v["fecha"], v["usuario"], v["sucursal"], v["unidades"], v["total"],
                   lambda padre, k=k: w.enlace(padre, "Ver detalle", lambda: self.tabla.seleccionar(k), bg=padre.cget("bg"))]
                  for k, v in enumerate(ventas)]
         self.tabla.cargar(filas, ventas)
         if ventas:
             self.tabla.seleccionar(0)
+        else:
+            self.detalle.cargar([])
 
     def ver_detalle(self, v):
         d = self.llamar("ventas.detalle", idVenta=v["idVenta"])
         if not d:
             return
+        self.res.valores["Folio"].configure(text=f"#{d['idVenta']} · {d['sucursal']}")
         self.res.valores["Fecha"].configure(text=d["fecha"])
+        self.res.valores["Atendió"].configure(text=d["usuario"])
         self.res.valores["Total"].configure(text=d["total"])
         self.detalle.cargar([[r["nombre"], r["cantidad"], r["precioUnitario"]] for r in d["renglones"]])
 

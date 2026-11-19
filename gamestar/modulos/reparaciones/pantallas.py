@@ -145,14 +145,72 @@ class RegistrarReparacion(PasoReparacion):
         self.cliente = w.campo_con_titulo(cajas[0], "Datos del cliente", lambda m: w.Campo(m, "Nombre del cliente"))
         self.telefono = w.campo_con_titulo(cajas[1], "Teléfono de contacto del cliente", lambda m: w.Campo(m, "Número telefónico"))
         self.equipo = w.campo_con_titulo(cajas[2], "Datos del equipo recibido", lambda m: w.Campo(m, "Equipo"))
+        # Cliente frecuente (RF13): sugerencias del catálogo mientras se escribe el nombre o el teléfono.
+        self.id_cliente = None
+        self.elegido = None
+        self.sugerencias = tk.Frame(c, bg=t.BLANCO, highlightthickness=1, highlightbackground=t.BORDE)
+        self.aviso_cliente = tk.Frame(c, bg=t.BLANCO)
+        self.aviso_cliente.pack(fill="x")
+        self._pendiente = None
+        for campo in (self.cliente, self.telefono):
+            campo.al_escribir(lambda campo=campo: self._programar(campo))
         self.falla = w.campo_con_titulo(c, "Diagnóstico o falla reportada", lambda m: w.AreaTexto(m, "Diagnóstico o falla reportada", alto=6))
         nota = tk.Frame(c, bg=t.BLANCO)
         nota.pack(fill="x", pady=(6, 0))
         w.Pastilla(nota, "Estado inicial: Pendiente", "amarillo", alto=32).pack(side="left")
-        w.etiqueta(nota, "La fecha de ingreso se asigna al guardar.", "tenue", bg=t.BLANCO).pack(side="left", padx=(14, 0))
+        w.etiqueta(nota, f"La fecha de ingreso se asigna al guardar · se registra en {self.app.usuario['sucursal']}.",
+                   "tenue", bg=t.BLANCO).pack(side="left", padx=(14, 0))
         w.Boton(self.botones, "Guardar reparación", self.guardar).pack(side="right")
         w.Boton(self.botones, "Cancelar", self.cancelar, estilo="secundario").pack(side="right", padx=(0, 13))
         self.after(50, self.cliente.enfocar)
+
+    # -- cliente frecuente --------------------------------------------------
+    def _programar(self, campo):
+        if self.elegido and (self.cliente.valor() != self.elegido["nombre"] or
+                             self.telefono.valor() != self.elegido["telefono"]):
+            self._soltar_cliente()
+        if self._pendiente:
+            self.after_cancel(self._pendiente)
+        self._pendiente = self.after(250, lambda: self._sugerir(campo.valor()))
+
+    def _sugerir(self, texto):
+        self._pendiente = None
+        for h in self.sugerencias.winfo_children():
+            h.destroy()
+        if self.elegido or len(texto.strip()) < 2:
+            self.sugerencias.pack_forget()
+            return
+        datos = self.app.llamar("clientes.buscar", texto=texto, limite=5) or []
+        if not datos:
+            self.sugerencias.pack_forget()
+            return
+        w.etiqueta(self.sugerencias, "Clientes registrados", "caps", bg=t.BLANCO, padx=14).pack(anchor="w", pady=(8, 2))
+        for cl in datos:
+            visitas = f"{cl['reparaciones']} reparación(es)" if cl["reparaciones"] else "sin reparaciones"
+            fila = w.etiqueta(self.sugerencias, f"{cl['nombre']}  ·  {cl['telefono']}  ·  {visitas}", "cuerpo",
+                              bg=t.BLANCO, cursor="hand2", padx=14, pady=6)
+            fila.pack(fill="x")
+            fila.bind("<Enter>", lambda e, f=fila: f.configure(bg=t.FILA_SELECCION))
+            fila.bind("<Leave>", lambda e, f=fila: f.configure(bg=t.BLANCO))
+            fila.bind("<Button-1>", lambda e, cl=cl: self._elegir_cliente(cl))
+        self.sugerencias.pack(fill="x", pady=(0, 12), before=self.aviso_cliente)
+
+    def _elegir_cliente(self, cl):
+        self.elegido, self.id_cliente = cl, cl["idCliente"]
+        self.cliente.fijar(cl["nombre"])
+        self.telefono.fijar(cl["telefono"])
+        self.sugerencias.pack_forget()
+        for h in self.aviso_cliente.winfo_children():
+            h.destroy()
+        w.Pastilla(self.aviso_cliente, f"Cliente registrado · {cl['reparaciones']} reparación(es) previas", "plata",
+                   alto=28).pack(side="left", pady=(0, 12))
+        w.enlace(self.aviso_cliente, "Quitar", self._soltar_cliente, bg=t.BLANCO).pack(side="left", padx=(12, 0), pady=(0, 12))
+        self.equipo.enfocar()
+
+    def _soltar_cliente(self):
+        self.elegido = self.id_cliente = None
+        for h in self.aviso_cliente.winfo_children():
+            h.destroy()
 
     def cancelar(self):
         for campo in (self.cliente, self.telefono, self.equipo, self.falla):
@@ -161,7 +219,7 @@ class RegistrarReparacion(PasoReparacion):
 
     def guardar(self):
         r = self.llamar("reparaciones.registrar", cliente=self.cliente.valor(), telefono=self.telefono.valor(),
-                        equipo=self.equipo.valor(), falla=self.falla.valor())
+                        equipo=self.equipo.valor(), falla=self.falla.valor(), idCliente=self.id_cliente)
         if r:
             self.actual = r
             self.app.aviso(f"Reparación #{r['idReparacion']} guardada en estado Pendiente.\n"
@@ -329,26 +387,62 @@ class ConsultarReparaciones(Pantalla):
     roles = (ROL_ADMINISTRADOR,)
 
     def construir(self):
-        izq, der = w.columnas_tarjetas(self, (860, 450), margen=(35, 34, 35, 34))
+        izq, der = w.columnas_tarjetas(self, (860, 450), margen=(35, 30, 35, 30))
         w.titulo_tarjeta(izq, "Reparaciones registradas",
                          "Cliente, teléfono de contacto, equipo, estado y fechas. El historial se conserva al menos una semana.")
-        self.tabla = w.Tabla(izq, [("Cliente", 15), ("Teléfono", 14), ("Equipo", 14), ("Estado", 16), ("Ingreso", 16),
-                                   ("Entrega", 12), ("", 16)], al_seleccionar=self.ver, vacio="No hay reparaciones registradas.")
+        filtros = tk.Frame(izq, bg=t.BLANCO)
+        filtros.pack(fill="x", pady=(0, 12))
+        filtros.columnconfigure(0, weight=1)
+        self.busqueda = w.Campo(filtros, "Folio, cliente, teléfono o equipo")
+        self.busqueda.grid(row=0, column=0, sticky="ew", padx=(0, 12))
+        estados = [(None, "Todos los estados")] + list(NOMBRE_ESTADO.items()) + [("POR_ENTREGAR", "Terminadas sin entregar")]
+        self.f_estado = w.Selector(filtros, estados, width=20)
+        self.f_estado.current(0)
+        self.f_estado.grid(row=0, column=1, padx=(0, 12))
+        sucursales = [(None, "Todas las sucursales")] + [(x["idSucursal"], x["nombre"])
+                                                         for x in (self.llamar("usuarios.sucursales") or [])]
+        self.f_suc = w.Selector(filtros, sucursales, width=18)
+        self.f_suc.current(0)
+        self.f_suc.grid(row=0, column=2)
+        for sel in (self.f_estado, self.f_suc):
+            sel.bind("<<ComboboxSelected>>", lambda e: self.cargar())
+        self.busqueda.al_escribir(self._programar)
+        self.tabla = w.Tabla(izq, [("Folio", 7), ("Cliente", 15), ("Teléfono", 13), ("Equipo", 13), ("Estado", 12),
+                                   ("Sucursal", 12), ("Ingreso", 11), ("Entrega", 11), ("", 11)],
+                             al_seleccionar=self.ver, vacio="No hay reparaciones que coincidan.")
         self.tabla.pack(fill="both", expand=True)
         w.titulo_tarjeta(der, "Detalle de la reparación", "Incluye las refacciones usadas.")
         self.res = w.resumen(der, [("Cliente", "—"), ("Teléfono de contacto", "—"), ("Equipo", "—"), ("Estado", "—"),
-                                   ("Falla reportada", "—")], columnas=2)
+                                   ("Recibió", "—"), ("Falla reportada", "—")], columnas=2)
         self.res.pack(fill="x", pady=(0, 18))
         self.refacciones = w.Tabla(der, [("Refacción usada", 78), ("Cant.", 22)], vacio="Sin refacciones usadas.")
         self.refacciones.pack(fill="both", expand=True)
         self.refacciones.cargar([])
-        datos = self.llamar("reparaciones.listar") or []
-        filas = [[r["cliente"], r["telefono"], r["equipo"], r["nombreEstado"], r["fechaIngreso"][:10], r["fechaEntrega"] or "—",
-                  lambda padre, k=k: w.enlace(padre, "Ver detalle", lambda: self.tabla.seleccionar(k), bg=padre.cget("bg"))]
+        self._pendiente = None
+        self.cargar()
+
+    def _programar(self):
+        if self._pendiente:
+            self.after_cancel(self._pendiente)
+        self._pendiente = self.after(220, self.cargar)
+
+    def cargar(self):
+        self._pendiente = None
+        estado = self.f_estado.valor()
+        datos = self.llamar("reparaciones.listar", texto=self.busqueda.valor(), idSucursal=self.f_suc.valor(),
+                            estado=None if estado == "POR_ENTREGAR" else estado,
+                            pendientesEntrega=estado == "POR_ENTREGAR")
+        if datos is None:
+            return
+        filas = [[f"#{r['idReparacion']}", r["cliente"], r["telefono"], r["equipo"], r["nombreEstado"], r["sucursal"],
+                  r["fechaIngreso"][:10], r["fechaEntrega"] or "—",
+                  lambda padre, k=k: w.enlace(padre, "Ver", lambda: self.tabla.seleccionar(k), bg=padre.cget("bg"))]
                  for k, r in enumerate(datos)]
         self.tabla.cargar(filas, datos)
         if datos:
             self.tabla.seleccionar(0)
+        else:
+            self.refacciones.cargar([])
 
     def ver(self, r):
         d = self.llamar("reparaciones.obtener", idReparacion=r["idReparacion"])
@@ -358,7 +452,8 @@ class ConsultarReparaciones(Pantalla):
         v["Cliente"].configure(text=d["cliente"])
         v["Teléfono de contacto"].configure(text=d["telefono"])
         v["Equipo"].configure(text=d["equipo"])
-        v["Estado"].configure(text=d["nombreEstado"])
+        v["Estado"].configure(text=d["nombreEstado"] + (f" · entregada el {d['fechaEntrega']}" if d["fechaEntrega"] else ""))
+        v["Recibió"].configure(text=f"{d['usuario']} · {d['sucursal']}")
         v["Falla reportada"].configure(text=d["falla"])
         self.refacciones.cargar([[x["nombre"], x["cantidad"]] for x in d["refacciones"]])
 

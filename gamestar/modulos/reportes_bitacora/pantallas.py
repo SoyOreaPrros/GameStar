@@ -1,12 +1,30 @@
-"""Pantallas "Generar reportes" y "Estadística de productos más vendidos"."""
+"""Vistas "Generar reportes", "Estadística de productos más vendidos" y el apartado
+«Bitácora» de Configuración."""
 
 from __future__ import annotations
 
 import tkinter as tk
+from pathlib import Path
 
+from gamestar.modulos.reportes_bitacora.exportar import exportar_csv
+from gamestar.modulos.ventas.comprobante import abrir
 from gamestar.ui import tema as t
 from gamestar.ui import widgets as w
-from gamestar.ui.app import ROL_ADMINISTRADOR, SOLO_ADMIN, Pantalla, TarjetaMenu
+from gamestar.ui.app import ROL_ADMINISTRADOR, SOLO_ADMIN, Panel, Pantalla, TarjetaMenu
+
+
+def selector_sucursal(app, padre, todas="Todas las sucursales", width=20):
+    opciones = [(None, todas)] + [(s["idSucursal"], s["nombre"]) for s in (app.llamar("usuarios.sucursales") or [])]
+    sel = w.Selector(padre, opciones, width=width)
+    sel.current(0)
+    return sel
+
+
+def filtros_fecha(padre):
+    """Campos Desde / Hasta (dd/mm/aaaa) para filtrar por rango de fechas."""
+    desde = w.Campo(padre, "Desde dd/mm/aaaa", ancho=170)
+    hasta = w.Campo(padre, "Hasta dd/mm/aaaa", ancho=170)
+    return desde, hasta
 
 
 class GenerarReportes(Pantalla):
@@ -24,6 +42,19 @@ class GenerarReportes(Pantalla):
         self.tipo = w.Opciones(fila, [("INVENTARIO", "Inventario"), ("VENTAS", "Ventas"), ("REPARACIONES", "Reparaciones")])
         self.tipo.pack(side="left", fill="x", expand=True)
         w.Boton(fila, "Generar reporte", self.generar, alto=56, ancho=180).pack(side="left", padx=(26, 0))
+        filtros = tk.Frame(arriba.cuerpo, bg=t.BLANCO)
+        filtros.pack(fill="x", pady=(14, 0))
+        w.etiqueta(filtros, "Sucursal", "etiqueta", bg=t.BLANCO).pack(side="left", padx=(0, 10))
+        self.sucursal = selector_sucursal(self.app, filtros)
+        self.sucursal.pack(side="left", padx=(0, 26))
+        w.etiqueta(filtros, "Periodo", "etiqueta", bg=t.BLANCO).pack(side="left", padx=(0, 10))
+        self.desde, self.hasta = filtros_fecha(filtros)
+        self.desde.pack(side="left", padx=(0, 10))
+        self.hasta.pack(side="left")
+        self.boton_csv = w.Boton(filtros, "Exportar CSV", self.exportar, estilo="secundario", alto=44)
+        self.boton_csv.pack(side="right")
+        self.boton_csv.habilitar(False)
+        self.reporte = None
 
         vista = w.Tarjeta(self, pad=26, modo="xy")
         vista.pack(fill="both", expand=True, padx=35, pady=(0, 34))
@@ -67,11 +98,14 @@ class GenerarReportes(Pantalla):
         if not tipo:
             self.app.aviso("Elige el tipo de reporte: inventario, ventas o reparaciones.")
             return
-        r = self.llamar("reportes.generar", tipo=tipo)
+        r = self.llamar("reportes.generar", tipo=tipo, idSucursal=self.sucursal.valor(),
+                        desde=self.desde.valor(), hasta=self.hasta.valor())
         if not r:
             return
+        self.reporte = r
+        self.boton_csv.habilitar(bool(r["filas"]))
         nombres = {"INVENTARIO": "inventario", "VENTAS": "ventas", "REPARACIONES": "reparaciones"}
-        self.titulo_vista.configure(text=f"Reporte de {nombres[r['tipo']]}")
+        self.titulo_vista.configure(text=f"Reporte de {nombres[r['tipo']]} · {r['filtros']}")
         self.subtitulo.configure(text=r["aviso"] or f"Reporte n.º {r['idReporte']} · {len(r['filas'])} registros.")
         self.solicitado.configure(text=f"Solicitado por {r['solicitadoPor']} · {r['fechaGeneracion']}")
         for hijo in self.zona.winfo_children():
@@ -82,6 +116,18 @@ class GenerarReportes(Pantalla):
                         vacio=r["aviso"] or "Sin registros.")
         tabla.pack(fill="both", expand=True)
         tabla.cargar(r["filas"])
+
+    def exportar(self):
+        if not self.reporte or not self.reporte["filas"]:
+            self.app.aviso("Genera un reporte con datos para exportarlo.")
+            return
+        try:
+            ruta = exportar_csv(self.reporte, Path(self.app.cfg.carpeta_reportes))
+        except OSError as e:
+            self.app.aviso(f"No se pudo guardar el archivo: {e}")
+            return
+        abrir(ruta)
+        self.app.aviso(f"Reporte exportado:\n{ruta}")
 
 
 class ProductosMasVendidos(Pantalla):
@@ -94,14 +140,26 @@ class ProductosMasVendidos(Pantalla):
         tarjeta = w.Tarjeta(self, pad=26, modo="xy")
         tarjeta.pack(fill="both", expand=True, padx=35, pady=(34, 34))
         c = tarjeta.cuerpo
-        w.titulo_tarjeta(c, "Productos más vendidos",
+        cab = tk.Frame(c, bg=t.BLANCO)
+        cab.pack(fill="x")
+        w.titulo_tarjeta(cab, "Productos más vendidos",
                          "Ordenados de mayor a menor número de unidades vendidas, a partir del historial de ventas.",
-                         pady=(0, 22))
-        datos = self.llamar("reportes.mas_vendidos", limite=10)
+                         pady=(0, 22)).pack_configure(side="left")
+        self.sucursal = selector_sucursal(self.app, cab)
+        self.sucursal.pack(side="right", anchor="n")
+        self.sucursal.bind("<<ComboboxSelected>>", lambda e: self.cargar())
+        self.zona = tk.Frame(c, bg=t.BLANCO)
+        self.zona.pack(fill="both", expand=True)
+        self.cargar()
+
+    def cargar(self):
+        for h in self.zona.winfo_children():
+            h.destroy()
+        datos = self.llamar("reportes.mas_vendidos", limite=10, idSucursal=self.sucursal.valor())
         if not datos:
-            w.etiqueta(c, "Todavía no hay ventas registradas.", "tenue", bg=t.BLANCO).pack(anchor="w")
+            w.etiqueta(self.zona, "Todavía no hay ventas registradas.", "tenue", bg=t.BLANCO).pack(anchor="w")
             return
-        lista = w.Desplazable(c, bg=t.BLANCO)
+        lista = w.Desplazable(self.zona, bg=t.BLANCO)
         lista.pack(fill="both", expand=True)
         maximo = max(d["unidades"] for d in datos) or 1
         for n, d in enumerate(datos, start=1):
@@ -131,6 +189,45 @@ class ProductosMasVendidos(Pantalla):
         barra.bind("<Configure>", dibujar)
         w.etiqueta(fila, f"{d['unidades']} {'ud.' if d['unidades'] == 1 else 'uds.'}", "cuerpo_negrita", color="#3F4147", bg=t.BLANCO, width=9,
                    anchor="e").grid(row=0, column=3)
+
+
+# ---------------------------------------------------------------------------
+# Configuración → Bitácora (RNF04, solo lectura)
+# ---------------------------------------------------------------------------
+class PanelBitacora(Panel):
+    def construir(self):
+        tarjeta = w.Tarjeta(self, pad=24, modo="xy")
+        tarjeta.pack(fill="both", expand=True)
+        c = tarjeta.cuerpo
+        w.titulo_tarjeta(c, "Bitácora de auditoría",
+                         "Ventas, cambios de inventario, reparaciones, usuarios y clientes con usuario, fecha y hora. "
+                         "Es inalterable: solo se puede consultar.")
+        filtros = tk.Frame(c, bg=t.BLANCO)
+        filtros.pack(fill="x", pady=(0, 14))
+        filtros.columnconfigure(0, weight=1)
+        self.busqueda = w.Campo(filtros, "Buscar en la acción o el usuario")
+        self.busqueda.grid(row=0, column=0, sticky="ew", padx=(0, 12))
+        entidades = self.llamar("bitacora.entidades") or []
+        self.entidad = w.Selector(filtros, [(None, "Todas las entidades")] + [(e, e) for e in entidades], width=18)
+        self.entidad.current(0)
+        self.entidad.grid(row=0, column=1, padx=(0, 12))
+        self.desde, self.hasta = filtros_fecha(filtros)
+        self.desde.grid(row=0, column=2, padx=(0, 12))
+        self.hasta.grid(row=0, column=3, padx=(0, 12))
+        w.Boton(filtros, "Filtrar", self.cargar, estilo="secundario", alto=44).grid(row=0, column=4)
+        self.busqueda.al_enter(self.cargar)
+        self.entidad.bind("<<ComboboxSelected>>", lambda e: self.cargar())
+        self.tabla = w.Tabla(c, [("Fecha", 18), ("Usuario", 16), ("Entidad", 12), ("Acción", 54)],
+                             alto_fila=9, vacio="No hay registros que coincidan.")
+        self.tabla.pack(fill="both", expand=True)
+        self.cargar()
+
+    def cargar(self):
+        datos = self.llamar("bitacora.consultar", texto=self.busqueda.valor(), entidad=self.entidad.valor(),
+                            desde=self.desde.valor(), hasta=self.hasta.valor(), limite=300)
+        if datos is None:
+            return
+        self.tabla.cargar([[b["fecha"], b["usuario"], b["entidad"], b["accion"]] for b in datos])
 
 
 def registrar(app):
